@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roses — Point-Lines</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  canvas { display: block; }
+  .note { position: fixed; inset: 0; margin: auto; height: 3em; padding: 0 24px; text-align: center; color: #c9a9b5; font: 15px/1.5 system-ui, sans-serif; }
+</style>
+<script type="importmap">
+{ "imports": { "three": "https://unpkg.com/three@0.170.0/build/three.module.js" } }
+</script>
+</head>
+<body>
+<noscript><p class="note">Turn on JavaScript to see the flowers.</p></noscript>
+<script type="module">
+import * as THREE from "three";
+
+// A seeded random, so the roses grow the same every time.
+let seed = 7;
+const rand = () => {
+  seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const range = (a, b) => a + (b - a) * rand();
+const mix = (a, b, t) => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t];
+const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); };
+const shade = (c, k) => [c[0] * k, c[1] * k, c[2] * k];
+const V = (x, y, z) => new THREE.Vector3(x, y, z);
+const Z = V(0, 0, 1);
+
+// Smooth value noise: colour that drifts across a petal or a leaf.
+const hash = (x, y) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
+function noise(x, y) {
+  const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j;
+  const sx = fx * fx * (3 - 2 * fx), sy = fy * fy * (3 - 2 * fy);
+  const a = hash(i, j), b = hash(i + 1, j), c = hash(i, j + 1), d = hash(i + 1, j + 1);
+  return a + (b - a) * sx + (c - a) * sy + (a - b - c + d) * sx * sy;
+}
+
+// The gap between neighbouring dots, in the scene's units: smaller is finer
+// and slower, so a phone gets a coarser grain and stays cool.
+const PHONE = matchMedia("(pointer: coarse)").matches;
+const SPACING = PHONE ? 0.015 : 0.011;
+// Light from the upper left, in front.
+const LIGHT = V(-0.4, 0.55, 0.75).normalize();
+
+const dots = { pos: [], col: [], size: [], phase: [] };
+// A few points of every petal and leaf, for the grey links strung behind.
+const kept = [];
+function dot(p, c, size, phase = rand()) {
+  dots.pos.push(p.x, p.y, p.z);
+  dots.col.push(Math.min(1, c[0]), Math.min(1, c[1]), Math.min(1, c[2]));
+  dots.size.push(size);
+  dots.phase.push(phase);
+}
+
+// Hairs and links are lines: two ends, a reach and a seed each. A hair's far
+// end reaches out along its vector and wanders; a link has no reach.
+const strands = { pos: [], col: [], vec: [], tip: [], seed: [] };
+function strand(a, b, ca, cb, vec) {
+  const s = rand();
+  strands.pos.push(a.x, a.y, a.z, b.x, b.y, b.z);
+  strands.col.push(...ca, ...cb);
+  strands.vec.push(vec.x, vec.y, vec.z, vec.x, vec.y, vec.z);
+  strands.tip.push(0, 1);
+  strands.seed.push(s, s);
+}
+
+// Dots over a surface given as at(u, v), u from 0 to 1 along it and v from
+// -1 to 1 across, on an even grid by arc length: each dot is wider than the
+// gap to its neighbours, so they overlap into a closed skin with no holes,
+// and a little jitter keeps the grid from showing. paint(u, v, n, front)
+// colours each dot: n is its normal turned to the camera, front whether the
+// surface's own side (cross of along and across) faces it.
+function cover(at, paint, spacing = SPACING, keep = 0.03) {
+  const across = (u) => { let d = 0; for (let i = 0; i < 10; i++) d += at(u, i / 5 - 1).distanceTo(at(u, (i + 1) / 5 - 1)); return d; };
+  let along = 0;
+  for (let i = 0; i < 20; i++) along += Math.max(...[-0.9, 0, 0.9].map((v) => at(i / 20, v).distanceTo(at((i + 1) / 20, v))));
+  const rows = Math.max(3, Math.ceil(along / spacing)), e = 0.002;
+  const du = V(0, 0, 0), dv = V(0, 0, 0), n = V(0, 0, 0);
+  for (let r = 0; r < rows; r++) {
+    const cols = Math.max(2, Math.ceil(across((r + 0.5) / rows) / spacing));
+    for (let c = 0; c < cols; c++) {
+      const u = (r + 0.3 + 0.4 * rand()) / rows, v = ((c + 0.3 + 0.4 * rand()) / cols) * 2 - 1;
+      const p = at(u, v);
+      if (u + e <= 1) du.subVectors(at(u + e, v), p); else du.subVectors(p, at(u - e, v));
+      if (v + e <= 1) dv.subVectors(at(u, v + e), p); else dv.subVectors(p, at(u, v - e));
+      n.crossVectors(du, dv).normalize();
+      const front = n.z >= 0;
+      if (!front) n.negate();
+      dot(p, paint(u, v, n, front), spacing * (1.75 + 0.25 * rand()));
+      if (rand() < keep) kept.push(p);
+    }
+  }
+}
+
+// One petal in its bloom's own space, the bloom's axis along z. Its spine
+// rises from a root r0 out from the axis, leaning from lean0 to lean1
+// (radians from the axis; below zero it leans in over the middle), and the
+// petal is wrapped round the axis like paper round a cone: tightly in the
+// heart of the rose, more loosely (slack) outside. Toward the tip its two
+// margins roll back and under (roll is the share of the width that does),
+// which draws the end to a soft point. W is half its widest width; point
+// draws the end out without rolling, as a sepal's is.
+function petal(o) {
+  const N = 40, spine = [];
+  let r = o.r0, z = o.z0 || 0;
+  for (let i = 0; i <= N; i++) {
+    const a = o.lean0 + (o.lean1 - o.lean0) * Math.pow(i / N, o.bend || 1.2);
+    spine.push([r, z, a]);
+    r += (Math.sin(a) * o.L) / N; z += (Math.cos(a) * o.L) / N;
+  }
+  const along = (u) => {
+    const f = Math.min(1, Math.max(0, u)) * N, i = Math.min(N - 1, Math.floor(f)), t = f - i, A = spine[i], B = spine[i + 1];
+    return [A[0] + (B[0] - A[0]) * t, A[1] + (B[1] - A[1]) * t, A[2] + (B[2] - A[2]) * t];
+  };
+  const Rd = V(Math.cos(o.az), Math.sin(o.az), 0), T = V(-Math.sin(o.az), Math.cos(o.az), 0);
+  const widest = 0.6, s = o.seed, point = o.point || 0, lip = o.W * 0.2;
+  const half = (u) => {
+    const grow = 0.22 + 0.78 * Math.pow(Math.sin((Math.PI / 2) * Math.min(1, u / widest)), 0.65);
+    const t = u > widest ? (u - widest) / (1 - widest) : 0;
+    return o.W * grow * ((1 - point) * Math.pow(Math.max(0, 1 - t * t), 0.5) + point * Math.pow(1 - t, 0.8));
+  };
+  return (u, v) => {
+    const w = half(u), flat = w * (1 - o.roll * smooth(0.3, 0.95, u));
+    let x = v * w, off = o.W * o.wave * Math.sin(v * 2.6 + u * 3.5 + s) * smooth(0.25, 1, u);
+    if (Math.abs(x) > flat) {
+      const turn = Math.min(2.5, (Math.abs(x) - flat) / lip);
+      x = Math.sign(x) * (flat + lip * Math.sin(turn));
+      off -= lip * (1 - Math.cos(turn));
+    }
+    const [sr, sz, a] = along(u);
+    const rho = Math.max(Math.abs(sr), o.tight) * o.slack, phi = x / rho;
+    const cp = Math.cos(phi), sp = Math.sin(phi), ca = Math.cos(a), sa = Math.sin(a);
+    // Round the axis by phi, then off along the petal's inner normal, which
+    // faces the axis and up.
+    const radial = sr - rho + rho * cp - ca * cp * off, across = rho * sp - ca * sp * off;
+    return V(Rd.x * radial + T.x * across, Rd.y * radial + T.y * across, sz + sa * off);
+  };
+}
+
+// A petal's colour: crimson velvet. Nearly black at the root and deep in
+// the rose, where no light reaches; a full red in the middle; brighter
+// toward the end, and brightest along the rolled lip, which catches the
+// light. Shadows stay a dark red, never grey, and where the petal turns
+// away from the eye it glows, as velvet does.
+const RED = { night: [0.06, 0.0, 0.01], deep: [0.24, 0.0, 0.03], body: [0.66, 0.015, 0.06], bright: [0.86, 0.05, 0.1], glow: [1.0, 0.2, 0.25], lip: [1.0, 0.27, 0.32], back: [0.7, 0.07, 0.12] };
+function paintPetal(o) {
+  return (u, v, n, front) => {
+    const f = Math.abs(v);
+    let c = mix(RED.deep, RED.body, smooth(0, 0.4, u));
+    c = mix(c, RED.bright, smooth(0.45, 1, u) * 0.6);
+    const vein = Math.pow(1 - Math.abs(Math.sin((v * 5 + 0.3 * noise(u * 3 + o.seed, v * 2)) * Math.PI)), 8);
+    c = shade(c, (1 - 0.07 * vein * (1 - 0.4 * u)) * (0.93 + 0.14 * noise(u * 6 + o.seed, v * 4 - o.seed)));
+    if (!front) c = mix(c, RED.back, 0.45);
+    const lit = 0.14 + 1.05 * Math.max(0, n.dot(LIGHT));
+    c = mix(shade(RED.deep, 0.5), c, Math.min(1, lit));
+    if (lit > 1) c = mix(c, RED.glow, (lit - 1) * 1.6);
+    c = mix(c, RED.glow, Math.pow(1 - n.z, 2.5) * 0.3);
+    c = mix(c, RED.lip, Math.min(1, smooth(0.88, 1, f) * smooth(0.3, 0.75, u) + smooth(0.95, 1, u)) * o.rim * Math.min(1, 0.35 + lit));
+    return mix(RED.night, c, 1 - o.hidden * Math.pow(1 - u, 1.05));
+  };
+}
+
+// A hem of fine dots along the two edges of a petal, close together, so
+// that its lip is one smooth bright line and not a string of beads.
+function hem(at, paint) {
+  let length = 0;
+  for (let i = 0; i < 20; i++) length += at(i / 20, 1).distanceTo(at((i + 1) / 20, 1));
+  const count = Math.ceil(length / (SPACING * 0.45)), e = 0.002, n = V(0, 0, 0);
+  for (const side of [-1, 1]) for (let i = 0; i < count; i++) {
+    const u = 0.12 + (0.88 * (i + rand())) / count, v = side * 0.985, p = at(u, v);
+    n.crossVectors(at(Math.min(1, u + e), v).sub(at(u - e, v)), p.clone().sub(at(u, v - side * e)).multiplyScalar(side)).normalize();
+    const front = n.z >= 0;
+    if (!front) n.negate();
+    dot(p, paint(u, v, n, front), SPACING * 1.2);
+  }
+}
+
+// A few soft hairs along the two edges of a surface (v = ±1), reaching out.
+function fringe(at, count, color, reach) {
+  for (let i = 0; i < count; i++) {
+    const side = rand() < 0.5 ? -1 : 1, u = range(0.3, 1), p = at(u, side);
+    const dir = p.clone().sub(at(u, side * 0.85)).normalize()
+      .add(V(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(0.9)).normalize();
+    strand(p, p, color, [1, 0.94, 0.95], dir.multiplyScalar(reach * (0.25 + 0.75 * Math.pow(rand(), 1.5))));
+  }
+}
+
+// Dew: a drop resting on a petal that faces the camera. It is four dots
+// stacked toward the camera: its shadow on the petal, away from the light;
+// the clear body, a little paler than the petal under it; a bright spot on
+// its far side, where the light comes through; and a white glint toward the
+// light. The dots of a drop share a phase, so they tremble together.
+const TOWARD = V(LIGHT.x, LIGHT.y, 0).normalize();
+function dew(at, paint) {
+  const u = range(0.35, 0.9), v = range(-0.7, 0.7), e = 0.002, p = at(u, v);
+  const n = V(0, 0, 0).crossVectors(at(u + e, v).sub(p), at(u, v + e).sub(p)).normalize();
+  const front = n.z >= 0;
+  if (!front) n.negate();
+  // Seen at a slant, a drop would stand off the petal.
+  if (n.z < 0.75) return;
+  const r = 0.02 + 0.022 * rand() ** 2, phase = rand(), c = paint(u, v, n, front);
+  const lifted = (lift, toward) => p.clone().add(V(0, 0, lift * r)).addScaledVector(TOWARD, toward * r);
+  dot(lifted(1.0, -0.4), shade(c, 0.4), 2.2 * r, phase);
+  dot(lifted(1.4, 0), mix(c, [1, 0.8, 0.82], 0.25), 1.85 * r, phase);
+  dot(lifted(1.6, -0.38), mix(c, [1, 0.85, 0.87], 0.65), 0.9 * r, phase);
+  dot(lifted(1.8, 0.4), [1, 1, 1], 0.55 * r, phase);
+}
+
+// Leaves, sepals and the hip under a bloom: a dark, glossy green with a
+// pale midrib and side veins, paler beneath.
+function leafPaint(u, v, n, front) {
+  const f = Math.abs(v);
+  let c = mix([0.04, 0.19, 0.08], [0.17, 0.4, 0.15], 0.25 + 0.5 * u);
+  c = shade(c, 0.88 + 0.24 * noise(u * 7, v * 4));
+  if (f < 0.06) c = mix(c, [0.46, 0.64, 0.32], 0.7);
+  const vein = Math.pow(1 - Math.abs(Math.sin((u * 7 - f * 1.5) * Math.PI)), 10);
+  c = mix(c, [0.36, 0.56, 0.26], vein * 0.45 * (1 - f));
+  if (!front) c = mix(c, [0.36, 0.5, 0.33], 0.5);
+  const lit = Math.max(0, n.dot(LIGHT));
+  return mix(shade(c, 0.3 + 0.8 * lit), [0.75, 0.9, 0.7], Math.pow(lit, 12) * 0.25);
+}
+
+// A rose. Under it a green hip narrowing to the stem and five pointed
+// sepals, turned down under an open flower and clasping a bud. The petals
+// stand on a spiral, each at the golden angle from the last: small, upright
+// and furled tight in the high heart; larger outward, cupped, then leaning
+// out with their margins rolled back. open is 1 for a full bloom and less
+// for a bud. Returns where the stem meets.
+function rose({ pos, axis, R, spin, open = 1 }) {
+  const ax = axis.clone().normalize();
+  const q = new THREE.Quaternion().setFromUnitVectors(Z, ax);
+  const place = (p) => p.applyQuaternion(q).add(pos);
+  cover((u, v) => {
+    const a = v * Math.PI, r = R * (0.04 + 0.1 * Math.sqrt(1 - u * u));
+    return place(V(Math.cos(a) * r, Math.sin(a) * r, R * (0.04 - 0.28 * u)));
+  }, (u, v, n) => leafPaint(0.5, 0.5, n, true), SPACING * 1.1, 0.01);
+  for (let j = 0; j < 5; j++) {
+    const at = petal({
+      az: spin + 0.3 + (j / 5) * Math.PI * 2 + range(-0.1, 0.1), r0: R * 0.11, z0: R * 0.02,
+      L: R * (0.5 + 0.3 * (1 - open)) * range(0.9, 1.1), W: R * 0.085, point: 1,
+      lean0: 0.3 + 1.4 * open, lean1: 0.2 + 2.45 * open + range(-0.2, 0.2),
+      tight: R * 0.2, slack: 1.5, roll: 0, wave: 0.1, seed: rand() * 50,
+    }), world = (u, v) => place(at(u, v));
+    cover(world, leafPaint, SPACING * 1.1, 0.02);
+    fringe(world, PHONE ? 4 : 8, [0.5, 0.68, 0.42], 0.04);
+  }
+  const n = Math.round(10 + 20 * open);
+  for (let i = 0; i < n; i++) {
+    const t = i / (n - 1), T = t * open;
+    const o = {
+      az: spin + i * 2.39996 + range(-0.1, 0.1), r0: R * (0.015 + 0.1 * t), z0: R * 0.12 * (1 - t),
+      L: R * (0.6 + 0.36 * t) * range(0.95, 1.05), W: R * (0.15 + 0.4 * t) * range(0.95, 1.05),
+      lean0: 0.06 + 0.6 * T, lean1: -0.22 + 1.8 * Math.pow(T, 1.1) + range(-0.06, 0.06), bend: 1.2 + 0.6 * T,
+      tight: R * 0.065, slack: 1.05 + 1.2 * T, roll: 0.6 * smooth(0.25, 0.9, T), wave: range(0.01, 0.03) * (0.3 + T),
+      seed: rand() * 50, hidden: 0.92 - 0.42 * t, rim: 0.3 + 0.35 * t,
+    };
+    const at = petal(o), world = (u, v) => place(at(u, v)), paint = paintPetal(o);
+    cover(world, paint);
+    hem(world, paint);
+    if (T > 0.5) {
+      fringe(world, Math.round((PHONE ? 6 : 12) * o.L), [1.0, 0.5, 0.56], 0.045);
+      if (rand() < 0.75) dew(world, paint);
+      if (rand() < 0.4) dew(world, paint);
+    }
+  }
+  return pos.clone().addScaledVector(ax, -0.24 * R);
+}
+
+// A green tube of dots along a curve: a stem, or the stalk of a leaf.
+function tube(points, radius) {
+  const curve = new THREE.CatmullRomCurve3(points), frames = curve.computeFrenetFrames(64, false);
+  const out = (u, a) => { const i = Math.min(64, Math.round(u * 64)); return frames.normals[i].clone().multiplyScalar(Math.cos(a)).addScaledVector(frames.binormals[i], Math.sin(a)); };
+  cover((u, v) => curve.getPointAt(u).addScaledVector(out(u, v * Math.PI), radius * (1 - 0.2 * u)), (u, v, n) => {
+    const c = shade(mix([0.17, 0.38, 0.13], [0.32, 0.27, 0.13], 0.5 * noise(u * 9, 1)), 0.88 + 0.24 * noise(u * 30, v * 2));
+    return shade(c, 0.3 + 0.85 * Math.max(0, n.dot(LIGHT)));
+  }, SPACING, 0.01);
+  return { curve, out };
+}
+
+// A rose's stem: a tube set with a few thorns, each a small flat hook,
+// green at its foot and red-brown at its point, bent down the stem.
+function stem(points, radius) {
+  const { curve, out } = tube(points, radius);
+  const count = Math.round(curve.getLength() / 0.42);
+  for (let i = 0; i < count; i++) {
+    const u = (i + range(0.2, 0.8)) / count;
+    if (u > 0.9) continue;
+    const dir = out(u, rand() * Math.PI * 2), up = curve.getTangentAt(u), foot = curve.getPointAt(u).addScaledVector(dir, radius * 0.8);
+    const len = range(0.06, 0.09), wide = len * 0.45;
+    cover((a, v) => foot.clone().addScaledVector(dir, a * len).addScaledVector(up, v * wide * Math.pow(1 - a, 1.3) - 0.5 * a * a * len),
+      (a, v, n) => shade(mix([0.28, 0.4, 0.15], [0.55, 0.19, 0.12], smooth(0.2, 0.8, a)), 0.5 + 0.7 * Math.max(0, n.dot(LIGHT))), SPACING * 0.9, 0);
+  }
+}
+
+// One leaflet: an oval drawn to a point, toothed along its edge, folded a
+// little at its midrib, waved and drooping toward its tip.
+function leaflet(base, d, up, size) {
+  const side = V(0, 0, 0).crossVectors(up, d).normalize(), droop = range(0.1, 0.25), s = rand() * 9;
+  const at = (u, v) => {
+    const w = 0.3 * size * Math.pow(Math.sin(Math.PI * Math.pow(Math.max(u, 0.0005), 0.7)), 0.75) * (1 + 0.08 * (((u * 13) % 1) - 0.5));
+    return base.clone().addScaledVector(d, u * size).addScaledVector(side, v * w)
+      .addScaledVector(up, 0.28 * Math.abs(v) * w - droop * u * u * size + 0.03 * size * Math.sin(v * 3 + u * 5 + s));
+  };
+  cover(at, leafPaint);
+}
+
+// A rose leaf: a stalk with one leaflet at its end and two pairs along it.
+function leaf(from, dir, size, tilt = 0) {
+  const d = dir.clone().normalize();
+  const up = Z.clone().addScaledVector(d, -Z.dot(d)).normalize().applyAxisAngle(d, tilt);
+  const side = V(0, 0, 0).crossVectors(up, d).normalize(), end = from.clone().addScaledVector(d, 0.7 * size);
+  tube([from, from.clone().lerp(end, 0.5).addScaledVector(up, 0.04 * size), end], 0.011 * size);
+  leaflet(end, d, up, 0.56 * size);
+  for (const [k, part] of [[0.78, 0.45], [0.36, 0.36]]) for (const turn of [-1, 1]) {
+    const base = from.clone().lerp(end, k).addScaledVector(up, 0.03 * size);
+    leaflet(base, d.clone().multiplyScalar(0.5).addScaledVector(side, turn).normalize(), up, part * size);
+  }
+}
+
+// The roses, gathered close so that they touch: five in full bloom, seen
+// a little from the side so that the cup of each shows, one half open, and
+// a bud above; their stems drawn together below, with leaves.
+{
+  const FOOT = V(0.1, -2.9, -0.1);
+  const blooms = [
+    { pos: V(-0.5, 1.25, 0.3), axis: V(-0.2, 0.6, 0.8), R: 1.08 },
+    { pos: V(0.5, 0.25, 0.45), axis: V(0.42, 0.4, 0.8), R: 0.98 },
+    { pos: V(-0.75, -0.2, 0.5), axis: V(-0.35, 0.25, 0.9), R: 0.86 },
+    { pos: V(0.7, -0.8, 0.1), axis: V(0.5, 0.75, 0.4), R: 0.62, open: 0.45 },
+    { pos: V(0.3, 2.3, -0.3), axis: V(-0.05, 1, 0.25), R: 0.55, open: 0.1 },
+    { pos: V(0.72, 1.5, 0.0), axis: V(0.5, 0.5, 0.7), R: 0.74 },
+    { pos: V(0.05, -0.65, 0.85), axis: V(0.05, 0.35, 0.95), R: 0.64 },
+  ];
+  blooms.forEach((b, i) => {
+    const top = rose({ ...b, spin: rand() * 6.28 });
+    const ax = b.axis.clone().normalize(), foot = FOOT.clone().add(V((i - 3) * 0.075, range(-0.08, 0.06), range(-0.08, 0.08)));
+    const mid = foot.clone().lerp(top, 0.55).add(V(-ax.x * 0.25, 0, -0.25));
+    stem([foot, foot.clone().lerp(mid, 0.5).add(V(0, 0, -0.05)), mid, top.clone().addScaledVector(ax, -0.25 * b.R), top], 0.03);
+  });
+  for (const [from, dir, size, tilt] of [
+    [V(-0.2, 0.4, -0.3), V(-1, 0.3, 0.3), 1.15, 0.3],
+    [V(0.3, 1.0, -0.4), V(1, 0.7, 0.1), 1.1, -0.3],
+    [V(0.1, -1.5, -0.15), V(-1, -0.4, 0.4), 1.15, 0.25],
+    [V(0.2, -1.8, -0.1), V(1, -0.5, 0.4), 1.1, -0.25],
+    [V(-0.1, 1.8, -0.45), V(-0.85, 0.7, 0.0), 1.0, 0.2],
+    [V(0.35, -0.3, -0.45), V(1, -0.05, -0.1), 1.0, -0.35],
+    [V(-0.1, -0.9, -0.35), V(-1, -0.3, -0.1), 1.05, 0.35],
+  ]) leaf(from, dir, size, tilt);
+}
+
+// The links: faint grey lines strung behind the roses between two of their
+// points at the same height, so the dark between the flowers fills with fine
+// horizontal strokes, as it does behind the lilies.
+{
+  const band = 0.03, rows = new Map();
+  for (const p of kept) {
+    const k = Math.floor(p.y / band);
+    if (!rows.has(k)) rows.set(k, []);
+    rows.get(k).push(p);
+  }
+  let made = 0, tries = 0;
+  const want = PHONE ? 500 : 1000;
+  while (made < want && tries++ < 200000) {
+    const a = kept[Math.floor(rand() * kept.length)];
+    const row = rows.get(Math.floor(a.y / band) + (rand() < 0.5 ? 0 : 1));
+    if (!row) continue;
+    const b = row[Math.floor(rand() * row.length)], gap = Math.abs(a.x - b.x);
+    if (gap < 0.3 || gap > 2.2) continue;
+    const z = Math.min(a.z, b.z) - range(0.15, 0.45), g = range(0.35, 0.85), grey = [g, g * 0.97, g * 0.96];
+    strand(V(a.x, a.y, z), V(b.x, b.y, z), grey, grey, V(0, 0, 0));
+    made++;
+  }
+}
+
+// The roses move as the lilies do: every part drifts slowly on a wide,
+// soft current of its own, a finer ripple runs over the surfaces, and each
+// dot shimmers a little in its place.
+const BREATHE = `
+  uniform float uTime;
+  vec3 ripple(vec3 p, float t) {
+    return vec3(sin(p.y * 5.1 + t * 0.72) + 0.5 * sin(p.z * 8.6 + p.x * 4.5 + t * 0.5),
+                sin(p.x * 6.1 + t * 0.64 + 2.1) + 0.5 * sin(p.z * 7.0 - t * 0.58 + p.y * 3.5),
+                sin(p.x * 7.7 + p.y * 4.2 + t * 0.61) + 0.5 * sin(p.y * 6.4 - t * 0.75));
+  }
+  vec3 breathe(vec3 p) {
+    vec3 q = p + 0.07 * ripple(p * 0.25, uTime * 0.75);
+    return q + 0.019 * ripple(q * 0.9 + 4.0, uTime * 1.4);
+  }
+`;
+const uniforms = { uTime: { value: 0 }, uScale: { value: 1 } };
+
+const geometry = new THREE.BufferGeometry();
+geometry.setAttribute("position", new THREE.Float32BufferAttribute(dots.pos, 3));
+geometry.setAttribute("color", new THREE.Float32BufferAttribute(dots.col, 3));
+geometry.setAttribute("size", new THREE.Float32BufferAttribute(dots.size, 1));
+geometry.setAttribute("phase", new THREE.Float32BufferAttribute(dots.phase, 1));
+const material = new THREE.ShaderMaterial({
+  uniforms,
+  vertexShader: BREATHE + `
+    attribute float size; attribute float phase; attribute vec3 color;
+    uniform float uScale;
+    varying vec3 vColor;
+    void main() {
+      vColor = color;
+      vec3 p = breathe(position) + 0.0055 * vec3(sin(uTime * 2.2 + phase * 80.0), cos(uTime * 2.7 + phase * 60.0), sin(uTime * 1.8 + phase * 45.0));
+      vec4 mv = modelViewMatrix * vec4(p, 1.0);
+      // A dot's size is in the scene's units, so it covers the same part of a
+      // petal on any screen.
+      gl_PointSize = max(1.0, size * uScale / -mv.z);
+      gl_Position = projectionMatrix * mv;
+    }`,
+  fragmentShader: `
+    varying vec3 vColor;
+    void main() {
+      // Round, solid dots of one flat colour, so they melt into a surface.
+      vec2 d = gl_PointCoord - 0.5;
+      float r = dot(d, d);
+      if (r > 0.25) discard;
+      gl_FragColor = vec4(vColor, 1.0);
+    }`,
+});
+
+const strandGeometry = new THREE.BufferGeometry();
+strandGeometry.setAttribute("position", new THREE.Float32BufferAttribute(strands.pos, 3));
+strandGeometry.setAttribute("color", new THREE.Float32BufferAttribute(strands.col, 3));
+strandGeometry.setAttribute("vec", new THREE.Float32BufferAttribute(strands.vec, 3));
+strandGeometry.setAttribute("tip", new THREE.Float32BufferAttribute(strands.tip, 1));
+strandGeometry.setAttribute("seed", new THREE.Float32BufferAttribute(strands.seed, 1));
+const strandMaterial = new THREE.ShaderMaterial({
+  uniforms,
+  vertexShader: BREATHE + `
+    attribute vec3 color; attribute vec3 vec; attribute float tip; attribute float seed;
+    varying vec4 vColor;
+    void main() {
+      float isHair = step(0.00001, length(vec));
+      // The hairs lengthen and draw in together, and each tip stretches and
+      // wanders on its own; a link only breathes.
+      vec3 reach = vec * (1.0 + 0.45 * sin(uTime * 0.55)) * (0.75 + 0.45 * sin(uTime * 1.3 + seed * 37.0))
+        + length(vec) * 0.35 * vec3(sin(uTime * 1.9 + seed * 53.0), cos(uTime * 1.6 + seed * 41.0), sin(uTime * 1.2 + seed * 23.0));
+      vec3 p = breathe(position + tip * reach);
+      vColor = vec4(color, mix(0.28, 0.75 * (1.0 - 0.45 * tip), isHair));
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
+    }`,
+  fragmentShader: `varying vec4 vColor; void main() { gl_FragColor = vColor; }`,
+  transparent: true,
+  depthWrite: false,
+});
+
+const scene = new THREE.Scene();
+const group = new THREE.Group();
+const flowers = new THREE.Points(geometry, material), lines = new THREE.LineSegments(strandGeometry, strandMaterial);
+flowers.renderOrder = 0; lines.renderOrder = 1;
+group.add(flowers, lines);
+scene.add(group);
+
+const camera = new THREE.PerspectiveCamera(38, innerWidth / innerHeight, 0.1, 100);
+let renderer;
+try {
+  renderer = new THREE.WebGLRenderer({ antialias: true });
+} catch (err) {
+  document.body.insertAdjacentHTML("beforeend", '<p class="note">The flowers cannot be shown: WebGL is not working in this browser.</p>');
+  throw err;
+}
+renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+renderer.domElement.setAttribute("role", "img");
+renderer.domElement.setAttribute("aria-label", "A bunch of red roses");
+document.body.appendChild(renderer.domElement);
+
+// Someone who asked their device for less motion gets the flowers still.
+const STILL = matchMedia("(prefers-reduced-motion: reduce)").matches;
+
+function fit() {
+  camera.aspect = innerWidth / innerHeight;
+  // Close, as the lilies are: the flowers fill the window, their tops just
+  // inside it and the stems running off below. On a narrow screen the
+  // camera stands back until they fit across, and looks at their middle.
+  const half = Math.max(2.45, 1.95 / camera.aspect);
+  camera.position.set(-0.05, Math.max(0.05, 2.95 - half), half / Math.tan((19 * Math.PI) / 180));
+  camera.updateProjectionMatrix();
+  renderer.setSize(innerWidth, innerHeight);
+  // Pixels across one unit of the scene at distance 1.
+  uniforms.uScale.value = renderer.getDrawingBufferSize(new THREE.Vector2()).y / (2 * Math.tan((camera.fov * Math.PI) / 360));
+  if (STILL) renderer.render(scene, camera);
+}
+fit();
+addEventListener("resize", fit);
+
+// The roses lean toward the pointer or finger, and sways a little alone;
+// it straightens when the pointer leaves or the finger lifts.
+const lean = { x: 0, y: 0, tx: 0, ty: 0 };
+const straighten = () => { lean.tx = lean.ty = 0; };
+addEventListener("pointermove", (e) => { lean.tx = (e.clientX / innerWidth) * 2 - 1; lean.ty = (e.clientY / innerHeight) * 2 - 1; });
+document.documentElement.addEventListener("pointerleave", straighten);
+addEventListener("pointerup", (e) => { if (e.pointerType !== "mouse") straighten(); });
+addEventListener("pointercancel", straighten);
+
+const clock = new THREE.Clock();
+if (!STILL) renderer.setAnimationLoop(() => {
+  const t = clock.getElapsedTime();
+  uniforms.uTime.value = t;
+  lean.x += (lean.tx - lean.x) * 0.05;
+  lean.y += (lean.ty - lean.y) * 0.05;
+  group.rotation.y = Math.sin(t * 0.22) * 0.1 + lean.x * 0.28;
+  group.rotation.x = Math.sin(t * 0.16 + 1) * 0.04 + lean.y * 0.16;
+  renderer.render(scene, camera);
+});
+</script>
+</body>
+</html>

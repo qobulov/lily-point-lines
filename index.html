@@ -19,16 +19,16 @@
 <body>
 <!-- Each flower is its own page, shown here in a frame. The lily is
      lilies.html by Divya Sharma (github.com/divyashrma18/lily), kept exactly
-     as she made it and used with her permission; the peony is peony.html and
-     the sunflower sunflower.html. -->
+     as she made it and used with her permission; the peony is peony.html, the
+     sunflower sunflower.html and the rose rose.html. -->
 <iframe id="flower" title="Flower"></iframe>
 <nav id="kinds" aria-label="Flower">
-  <button data-f="lily">Lily</button><button data-f="peony">Peony</button><button data-f="sunflower">Sunflower</button>
+  <button data-f="lily">Lily</button><button data-f="peony">Peony</button><button data-f="sunflower">Sunflower</button><button data-f="rose">Rose</button>
 </nav>
 <script>
   // A browser keeps a framed page for ten minutes and a reload of this one
   // does not fetch it again, so a page that changes gets a new ?v= here.
-  const PAGES = { lily: "lilies.html", peony: "peony.html?v=3", sunflower: "sunflower.html?v=3" };
+  const PAGES = { lily: "lilies.html", peony: "peony.html?v=3", sunflower: "sunflower.html?v=3", rose: "rose.html?v=1" };
   const frame = document.getElementById("flower");
   const buttons = document.querySelectorAll("#kinds button");
   function show(kind) {
