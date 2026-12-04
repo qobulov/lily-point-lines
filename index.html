@@ -26,7 +26,9 @@
   <button data-f="lily">Lily</button><button data-f="peony">Peony</button><button data-f="sunflower">Sunflower</button>
 </nav>
 <script>
-  const PAGES = { lily: "lilies.html", peony: "peony.html", sunflower: "sunflower.html" };
+  // A browser keeps a framed page for ten minutes and a reload of this one
+  // does not fetch it again, so a page that changes gets a new ?v= here.
+  const PAGES = { lily: "lilies.html", peony: "peony.html?v=3", sunflower: "sunflower.html?v=3" };
   const frame = document.getElementById("flower");
   const buttons = document.querySelectorAll("#kinds button");
   function show(kind) {
