@@ -427,9 +427,11 @@ const STILL = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 function fit() {
   camera.aspect = innerWidth / innerHeight;
-  // Far enough that the bunch, 5 wide and 5.8 tall, fits any screen, and
-  // a little low, so the stems end above the switcher at the bottom.
-  camera.position.set(0, -0.45, Math.max(9.4, 2.5 / (Math.tan((19 * Math.PI) / 180) * camera.aspect)));
+  // Close, as the lilies are: the flowers fill the window, their tops just
+  // inside it and the stems running off below. On a narrow screen the
+  // camera stands back until they fit across, and looks at their middle.
+  const half = Math.max(2.5, 2.15 / camera.aspect);
+  camera.position.set(0, Math.max(0.05, 2.95 - half), half / Math.tan((19 * Math.PI) / 180));
   camera.updateProjectionMatrix();
   renderer.setSize(innerWidth, innerHeight);
   // Pixels across one unit of the scene at distance 1.
