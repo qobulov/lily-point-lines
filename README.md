@@ -21,7 +21,10 @@ shown in a frame:
   orange and dusted with pollen at the rim) ringed by two rows of golden rays
   with darker veins; hairy ribbed stems, six toothed leaves with pale veins,
   and fine threads strung behind. It breathes and turns with the pointer;
-  space pauses it.
+  space pauses it. It is drawn with Divya Sharma's point-lines engine from
+  `lilies.html` ([divyashrma18/lily](https://github.com/divyashrma18/lily)),
+  adapted for sunflowers: the petal surfaces, the motion, the hairs and the
+  threads are hers.
 
 - `rose.html` — a bunch of red roses gathered close: five in full bloom,
   seen a little from the side, one half open and a bud. Each petal stands on a spiral and
