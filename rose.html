@@ -156,8 +156,8 @@ function petal(o) {
 // away. A fine grain, faint veins and now and then a darker mark near the
 // end keep it from looking printed.
 const RED = {
-  night: [0.05, 0.0, 0.01], burgundy: [0.32, 0.01, 0.06], ruby: [0.64, 0.02, 0.14], crimson: [0.74, 0.03, 0.08],
-  scarlet: [0.86, 0.09, 0.07], glow: [1.0, 0.24, 0.26], lip: [1.0, 0.3, 0.32], back: [0.62, 0.07, 0.12], sheen: [1.0, 0.64, 0.64],
+  night: [0.05, 0.0, 0.01], burgundy: [0.32, 0.01, 0.06], ruby: [0.6, 0.02, 0.17], crimson: [0.74, 0.03, 0.08],
+  scarlet: [0.9, 0.15, 0.06], glow: [1.0, 0.24, 0.26], lip: [1.0, 0.3, 0.32], back: [0.62, 0.07, 0.12], sheen: [1.0, 0.64, 0.64],
 };
 function paintPetal(o) {
   const toward = o.hue < 0.5 ? RED.scarlet : RED.ruby, strength = Math.abs(o.hue - 0.5) * 2;
@@ -187,7 +187,7 @@ function paintPetal(o) {
 const SUN = [1.0, 0.22, 0.2];
 const facing = (p, inner) => { const out = p.clone().sub(inner); out.z = 0; return out.normalize().dot(TOWARD); };
 const sunOn = (p, inner) => Math.max(0, facing(p, inner));
-const border = (c, lean) => lean > 0 ? mix(c, SUN, Math.pow(lean, 1.2) * 0.55) : mix(c, shade(RED.burgundy, 0.6), Math.pow(-lean, 1.2) * 0.45);
+const border = (c, lean) => lean > 0 ? mix(c, SUN, Math.pow(lean, 1.2) * 0.45) : mix(c, shade(RED.burgundy, 0.6), Math.pow(-lean, 1.2) * 0.3);
 
 // A hem of fine dots along the two edges of a petal, close together, so
 // that its lip is one smooth bright line and not a string of beads. With
@@ -204,7 +204,7 @@ function hem(at, paint, sun = false) {
     if (!front) n.negate();
     if (!sun) { dot(p, paint(u, v, n, front), SPACING * 1.2); continue; }
     const lean = facing(p, at(u, v * 0.8)) * smooth(0.15, 0.5, u);
-    dot(p, border(paint(u, v, n, front), lean), SPACING * 1.2, rand(), rand() < 0.07 * lean ? 1 : 0);
+    dot(p, border(paint(u, v, n, front), lean), SPACING * 0.85, rand(), rand() < 0.05 * lean ? 1 : 0);
   }
   if (!sun) return;
   let top = 0;
@@ -215,7 +215,7 @@ function hem(at, paint, sun = false) {
     n.crossVectors(at(0.985, Math.min(1, v + e)).sub(at(0.985, v - e)), p.clone().sub(at(0.985 - e, v))).normalize();
     const front = n.z >= 0;
     if (!front) n.negate();
-    dot(p, border(paint(0.985, v, n, front), lean), SPACING * 1.2, rand(), rand() < 0.07 * lean ? 1 : 0);
+    dot(p, border(paint(0.985, v, n, front), lean), SPACING * 0.85, rand(), rand() < 0.05 * lean ? 1 : 0);
   }
 }
 
@@ -315,7 +315,7 @@ function rose({ pos, axis, R, spin, open = 1 }) {
       seed: rand() * 50, hidden: 0.92 - 0.42 * t, rim: 0.3 + 0.35 * t,
       // Its own red, cooler deep in the rose, its own brightness, so that
       // overlapping petals part, and now and then a darker mark.
-      hue: t < 0.4 ? range(0.5, 1) : rand(), bright: range(0.9, 1.08), mark: t > 0.6 && rand() < 0.35,
+      hue: t < 0.4 ? range(0.6, 1) : (i % 2 ? range(0, 0.3) : range(0.7, 1)), bright: (i % 2 ? 1.08 : 0.84) * range(0.96, 1.04), mark: t > 0.6 && rand() < 0.35,
     };
     const at = petal(o), world = (u, v) => place(at(u, v)), paint = paintPetal(o);
     cover(world, paint);
