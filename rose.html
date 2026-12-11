@@ -48,6 +48,8 @@ const PHONE = matchMedia("(pointer: coarse)").matches;
 const SPACING = PHONE ? 0.015 : 0.011;
 // Light from the upper left, in front.
 const LIGHT = V(-0.4, 0.55, 0.75).normalize();
+// Halfway between the light and the eye: a surface facing it shines.
+const HALF = LIGHT.clone().add(V(0, 0, 1)).normalize();
 
 const dots = { pos: [], col: [], size: [], phase: [], glint: [] };
 // A few points of every petal and leaf, for the grey links strung behind.
@@ -146,33 +148,46 @@ function petal(o) {
   };
 }
 
-// A petal's colour: crimson velvet. Nearly black at the root and deep in
-// the rose, where no light reaches; a full red in the middle; brighter
-// toward the end, and brightest along the rolled lip, which catches the
-// light. Shadows stay a dark red, never grey, and where the petal turns
-// away from the eye it glows, as velvet does.
-const RED = { night: [0.06, 0.0, 0.01], deep: [0.28, 0.0, 0.035], body: [0.8, 0.02, 0.07], bright: [0.98, 0.07, 0.12], glow: [1.0, 0.2, 0.25], lip: [1.0, 0.27, 0.32], back: [0.7, 0.07, 0.12] };
+// A petal's colour. Each petal has its own red, from a warm scarlet through
+// crimson to a cool ruby, drifting a little across it; toward the root and
+// deep in the rose it sinks to burgundy, almost black where no light
+// reaches. Light wraps softly round the curve, a faint sheen rises where the
+// petal faces both the light and the eye, and velvet glows where it turns
+// away. A fine grain, faint veins and now and then a darker mark near the
+// end keep it from looking printed.
+const RED = {
+  night: [0.05, 0.0, 0.01], burgundy: [0.32, 0.01, 0.06], ruby: [0.64, 0.02, 0.14], crimson: [0.74, 0.03, 0.08],
+  scarlet: [0.86, 0.09, 0.07], glow: [1.0, 0.24, 0.26], lip: [1.0, 0.3, 0.32], back: [0.62, 0.07, 0.12], sheen: [1.0, 0.64, 0.64],
+};
 function paintPetal(o) {
+  const toward = o.hue < 0.5 ? RED.scarlet : RED.ruby, strength = Math.abs(o.hue - 0.5) * 2;
   return (u, v, n, front) => {
-    const f = Math.abs(v);
-    let c = mix(RED.deep, RED.body, smooth(0, 0.4, u));
-    c = mix(c, RED.bright, smooth(0.45, 1, u) * 0.6);
-    const vein = Math.pow(1 - Math.abs(Math.sin((v * 5 + 0.3 * noise(u * 3 + o.seed, v * 2)) * Math.PI)), 8);
-    c = shade(c, (1 - 0.07 * vein * (1 - 0.4 * u)) * (0.93 + 0.14 * noise(u * 6 + o.seed, v * 4 - o.seed)));
-    if (!front) c = mix(c, RED.back, 0.45);
-    const lit = 0.14 + 1.05 * Math.max(0, n.dot(LIGHT));
-    c = mix(shade(RED.deep, 0.5), c, Math.min(1, lit));
-    if (lit > 1) c = mix(c, RED.glow, (lit - 1) * 1.6);
-    c = mix(c, RED.glow, Math.pow(1 - n.z, 2.5) * 0.3);
+    const f = Math.abs(v), drift = noise(u * 2.2 + o.seed, v * 1.6 - o.seed);
+    const body = mix(RED.crimson, toward, strength * (0.55 + 0.45 * drift));
+    let c = mix(RED.burgundy, body, smooth(0, 0.45, u));
+    c = mix(c, mix(body, RED.scarlet, 0.3), smooth(0.55, 1, u) * 0.45);
+    const vein = Math.pow(1 - Math.abs(Math.sin((v * 6 + 0.3 * noise(u * 3 + o.seed, v * 2)) * Math.PI)), 10);
+    const grain = 0.94 + 0.12 * noise(u * 26 + o.seed, v * 9);
+    c = shade(c, o.bright * grain * (1 - 0.08 * vein * (1 - 0.5 * u)) * (0.95 + 0.1 * noise(u * 6 + o.seed, v * 4 - o.seed)));
+    if (o.mark && noise(u * 5 + o.seed * 3, v * 3 + o.seed) > 0.72) c = mix(c, RED.burgundy, 0.35 * smooth(0.6, 0.92, u));
+    if (!front) c = mix(c, RED.back, 0.4);
+    const lit = 0.12 + Math.max(0, (n.dot(LIGHT) + 0.35) / 1.35);
+    c = mix(shade(RED.burgundy, 0.45), c, Math.min(1, lit));
+    if (lit > 1) c = mix(c, RED.glow, (lit - 1) * 1.4);
+    c = mix(c, RED.glow, Math.pow(1 - n.z, 2.5) * 0.25);
+    c = mix(c, RED.sheen, Math.pow(Math.max(0, n.dot(HALF)), 48) * 0.2);
     c = mix(c, RED.lip, Math.min(1, smooth(0.88, 1, f) * smooth(0.3, 0.75, u) + smooth(0.95, 1, u)) * o.rim * Math.min(1, 0.35 + lit));
     return mix(RED.night, c, 1 - o.hidden * Math.pow(1 - u, 1.05));
   };
 }
 
-// Sunlight caught by a petal's border: where the edge faces the light the
-// sun shines through the thin margin and it glows a vivid scarlet.
-const SUN = [1.0, 0.16, 0.18];
-const sunOn = (p, inner) => { const out = p.clone().sub(inner); out.z = 0; return Math.max(0, out.normalize().dot(TOWARD)); };
+// Light caught by a petal's border: where the edge faces the light it shines
+// through the thin margin, a clear scarlet; where it faces away the margin
+// falls into a thin dark line, which parts it from the petal behind.
+const SUN = [1.0, 0.22, 0.2];
+const facing = (p, inner) => { const out = p.clone().sub(inner); out.z = 0; return out.normalize().dot(TOWARD); };
+const sunOn = (p, inner) => Math.max(0, facing(p, inner));
+const border = (c, lean) => lean > 0 ? mix(c, SUN, Math.pow(lean, 1.2) * 0.55) : mix(c, shade(RED.burgundy, 0.6), Math.pow(-lean, 1.2) * 0.45);
 
 // A hem of fine dots along the two edges of a petal, close together, so
 // that its lip is one smooth bright line and not a string of beads. With
@@ -188,19 +203,19 @@ function hem(at, paint, sun = false) {
     const front = n.z >= 0;
     if (!front) n.negate();
     if (!sun) { dot(p, paint(u, v, n, front), SPACING * 1.2); continue; }
-    const face = sunOn(p, at(u, v * 0.8)) * smooth(0.15, 0.5, u);
-    dot(p, mix(paint(u, v, n, front), SUN, Math.pow(face, 1.2) * 0.7), SPACING * 1.2, rand(), rand() < 0.07 * face ? 1 : 0);
+    const lean = facing(p, at(u, v * 0.8)) * smooth(0.15, 0.5, u);
+    dot(p, border(paint(u, v, n, front), lean), SPACING * 1.2, rand(), rand() < 0.07 * lean ? 1 : 0);
   }
   if (!sun) return;
   let top = 0;
   for (let i = 0; i < 20; i++) top += at(0.985, -1 + i / 10).distanceTo(at(0.985, -1 + (i + 1) / 10));
   const across = Math.ceil(top / (SPACING * 0.45));
   for (let i = 0; i < across; i++) {
-    const v = -0.98 + (1.96 * (i + rand())) / across, p = at(0.985, v), face = sunOn(p, at(0.85, v));
+    const v = -0.98 + (1.96 * (i + rand())) / across, p = at(0.985, v), lean = facing(p, at(0.85, v));
     n.crossVectors(at(0.985, Math.min(1, v + e)).sub(at(0.985, v - e)), p.clone().sub(at(0.985 - e, v))).normalize();
     const front = n.z >= 0;
     if (!front) n.negate();
-    dot(p, mix(paint(0.985, v, n, front), SUN, Math.pow(face, 1.2) * 0.7), SPACING * 1.2, rand(), rand() < 0.07 * face ? 1 : 0);
+    dot(p, border(paint(0.985, v, n, front), lean), SPACING * 1.2, rand(), rand() < 0.07 * lean ? 1 : 0);
   }
 }
 
@@ -217,11 +232,13 @@ function fringe(at, count, color, reach, sun = false) {
   }
 }
 
-// Dew: a drop resting on a petal that faces the camera. It is four dots
+// Dew: a clear drop resting on a petal that faces the camera, built of dots
 // stacked toward the camera: its shadow on the petal, away from the light;
-// the clear body, a little paler than the petal under it; a bright spot on
-// its far side, where the light comes through; and a white glint toward the
-// light. The dots of a drop share a phase, so they tremble together.
+// the body, the petal seen through it a little brighter; a dark rim where
+// the drop's edge bends the light away; a bright pool on its far side,
+// where the light comes through; and a white glint toward the light with a
+// faint second one opposite. The dots of a drop share a phase, so they
+// tremble together.
 const TOWARD = V(LIGHT.x, LIGHT.y, 0).normalize();
 function dew(at, paint) {
   const u = range(0.35, 0.9), v = range(-0.7, 0.7), e = 0.002, p = at(u, v);
@@ -232,24 +249,35 @@ function dew(at, paint) {
   if (n.z < 0.75) return;
   const r = 0.02 + 0.022 * rand() ** 2, phase = rand(), c = paint(u, v, n, front);
   const lifted = (lift, toward) => p.clone().add(V(0, 0, lift * r)).addScaledVector(TOWARD, toward * r);
-  dot(lifted(1.0, -0.4), shade(c, 0.4), 2.2 * r, phase);
-  dot(lifted(1.4, 0), mix(c, [1, 0.8, 0.82], 0.25), 1.85 * r, phase);
-  dot(lifted(1.6, -0.38), mix(c, [1, 0.85, 0.87], 0.65), 0.9 * r, phase);
-  dot(lifted(1.8, 0.4), [1, 1, 1], 0.55 * r, phase);
+  dot(lifted(1.0, -0.45), shade(c, 0.35), 2.2 * r, phase);
+  dot(lifted(1.3, 0), mix(shade(c, 1.2), [1, 0.86, 0.87], 0.1), 1.9 * r, phase);
+  for (let k = 0; k < 16; k++) {
+    const a = (k / 16) * Math.PI * 2;
+    dot(lifted(1.45, 0).add(V(Math.cos(a), Math.sin(a), 0).multiplyScalar(0.8 * r)), shade(c, 0.5), 0.42 * r, phase);
+  }
+  dot(lifted(1.55, -0.4), mix(c, [1, 0.8, 0.8], 0.5), 0.85 * r, phase);
+  dot(lifted(1.7, 0.42), [1, 1, 1], 0.5 * r, phase);
+  dot(lifted(1.7, -0.6), [1, 0.94, 0.94], 0.18 * r, phase);
 }
 
 // Leaves, sepals and the hip under a bloom: a dark, glossy green with a
 // pale midrib and side veins, paler beneath.
 function leafPaint(u, v, n, front) {
   const f = Math.abs(v);
-  let c = mix([0.04, 0.19, 0.08], [0.17, 0.4, 0.15], 0.25 + 0.5 * u);
-  c = shade(c, 0.88 + 0.24 * noise(u * 7, v * 4));
-  if (f < 0.06) c = mix(c, [0.46, 0.64, 0.32], 0.7);
-  const vein = Math.pow(1 - Math.abs(Math.sin((u * 7 - f * 1.5) * Math.PI)), 10);
-  c = mix(c, [0.36, 0.56, 0.26], vein * 0.45 * (1 - f));
-  if (!front) c = mix(c, [0.36, 0.5, 0.33], 0.5);
-  const lit = Math.max(0, n.dot(LIGHT));
-  return mix(shade(c, 0.3 + 0.8 * lit), [0.75, 0.9, 0.7], Math.pow(lit, 12) * 0.25);
+  let c = mix([0.03, 0.17, 0.07], [0.1, 0.42, 0.2], 0.2 + 0.55 * u * (0.7 + 0.3 * noise(u * 3, v * 2)));
+  c = shade(c, 0.9 + 0.2 * noise(u * 7, v * 4));
+  // Side veins pale and raised, each with a shallow groove beside it; the
+  // midrib paler still in a groove of its own; darker toward the edge.
+  const along = (u * 7 - f * 1.5) * Math.PI;
+  const vein = Math.pow(1 - Math.abs(Math.sin(along)), 10), groove = Math.pow(1 - Math.abs(Math.sin(along + 0.25)), 10);
+  c = shade(c, 1 - 0.18 * groove * (1 - f));
+  c = mix(c, [0.42, 0.62, 0.3], vein * 0.5 * (1 - f));
+  if (f < 0.05) c = mix(c, [0.5, 0.68, 0.36], 0.75);
+  else if (f < 0.1) c = shade(c, 0.85);
+  c = shade(c, 1 - 0.25 * smooth(0.85, 1, f));
+  if (!front) c = mix(c, [0.34, 0.5, 0.33], 0.5);
+  c = shade(c, 0.18 + 0.9 * Math.max(0, (n.dot(LIGHT) + 0.3) / 1.3));
+  return mix(c, [0.78, 0.92, 0.75], Math.pow(Math.max(0, n.dot(HALF)), 30) * 0.3);
 }
 
 // A rose. Under it a green hip narrowing to the stem and five pointed
@@ -285,6 +313,9 @@ function rose({ pos, axis, R, spin, open = 1 }) {
       lean0: 0.06 + 0.6 * T, lean1: -0.22 + 1.8 * Math.pow(T, 1.1) + range(-0.06, 0.06), bend: 1.2 + 0.6 * T,
       tight: R * 0.065, slack: 1.05 + 1.2 * T, roll: 0.6 * smooth(0.25, 0.9, T), wave: range(0.01, 0.03) * (0.3 + T),
       seed: rand() * 50, hidden: 0.92 - 0.42 * t, rim: 0.3 + 0.35 * t,
+      // Its own red, cooler deep in the rose, its own brightness, so that
+      // overlapping petals part, and now and then a darker mark.
+      hue: t < 0.4 ? range(0.5, 1) : rand(), bright: range(0.9, 1.08), mark: t > 0.6 && rand() < 0.35,
     };
     const at = petal(o), world = (u, v) => place(at(u, v)), paint = paintPetal(o);
     cover(world, paint);
@@ -303,7 +334,7 @@ function tube(points, radius) {
   const curve = new THREE.CatmullRomCurve3(points), frames = curve.computeFrenetFrames(64, false);
   const out = (u, a) => { const i = Math.min(64, Math.round(u * 64)); return frames.normals[i].clone().multiplyScalar(Math.cos(a)).addScaledVector(frames.binormals[i], Math.sin(a)); };
   cover((u, v) => curve.getPointAt(u).addScaledVector(out(u, v * Math.PI), radius * (1 - 0.2 * u)), (u, v, n) => {
-    const c = shade(mix([0.17, 0.38, 0.13], [0.32, 0.27, 0.13], 0.5 * noise(u * 9, 1)), 0.88 + 0.24 * noise(u * 30, v * 2));
+    const c = shade(mix([0.1, 0.32, 0.12], [0.26, 0.3, 0.12], 0.5 * noise(u * 9, 1)), 0.88 + 0.24 * noise(u * 30, v * 2));
     return shade(c, 0.3 + 0.85 * Math.max(0, n.dot(LIGHT)));
   }, SPACING, 0.01);
   return { curve, out };
