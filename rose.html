@@ -49,14 +49,15 @@ const SPACING = PHONE ? 0.015 : 0.011;
 // Light from the upper left, in front.
 const LIGHT = V(-0.4, 0.55, 0.75).normalize();
 
-const dots = { pos: [], col: [], size: [], phase: [] };
+const dots = { pos: [], col: [], size: [], phase: [], glint: [] };
 // A few points of every petal and leaf, for the grey links strung behind.
 const kept = [];
-function dot(p, c, size, phase = rand()) {
+function dot(p, c, size, phase = rand(), glint = 0) {
   dots.pos.push(p.x, p.y, p.z);
   dots.col.push(Math.min(1, c[0]), Math.min(1, c[1]), Math.min(1, c[2]));
   dots.size.push(size);
   dots.phase.push(phase);
+  dots.glint.push(glint);
 }
 
 // Hairs and links are lines: two ends, a reach and a seed each. A hair's far
@@ -77,7 +78,8 @@ function strand(a, b, ca, cb, vec) {
 // and a little jitter keeps the grid from showing. paint(u, v, n, front)
 // colours each dot: n is its normal turned to the camera, front whether the
 // surface's own side (cross of along and across) faces it.
-function cover(at, paint, spacing = SPACING, keep = 0.03) {
+// glint is the share of its dots that sparkle, catching the light in turn.
+function cover(at, paint, spacing = SPACING, keep = 0.03, glint = 0) {
   const across = (u) => { let d = 0; for (let i = 0; i < 10; i++) d += at(u, i / 5 - 1).distanceTo(at(u, (i + 1) / 5 - 1)); return d; };
   let along = 0;
   for (let i = 0; i < 20; i++) along += Math.max(...[-0.9, 0, 0.9].map((v) => at(i / 20, v).distanceTo(at((i + 1) / 20, v))));
@@ -93,7 +95,7 @@ function cover(at, paint, spacing = SPACING, keep = 0.03) {
       n.crossVectors(du, dv).normalize();
       const front = n.z >= 0;
       if (!front) n.negate();
-      dot(p, paint(u, v, n, front), spacing * (1.75 + 0.25 * rand()));
+      dot(p, paint(u, v, n, front), spacing * (1.75 + 0.25 * rand()), rand(), rand() < glint ? 1 : 0);
       if (rand() < keep) kept.push(p);
     }
   }
@@ -167,9 +169,16 @@ function paintPetal(o) {
   };
 }
 
+// Sunlight caught by a petal's border: warm and pale where the edge faces
+// the light, as the sun shines through a thin margin.
+const SUN = [1.0, 0.45, 0.5];
+const sunOn = (p, inner) => { const out = p.clone().sub(inner); out.z = 0; return Math.max(0, out.normalize().dot(TOWARD)); };
+
 // A hem of fine dots along the two edges of a petal, close together, so
-// that its lip is one smooth bright line and not a string of beads.
-function hem(at, paint) {
+// that its lip is one smooth bright line and not a string of beads. With
+// sun, it runs over the top too, glows where the border faces the light and
+// sparkles there now and then.
+function hem(at, paint, sun = false) {
   let length = 0;
   for (let i = 0; i < 20; i++) length += at(i / 20, 1).distanceTo(at((i + 1) / 20, 1));
   const count = Math.ceil(length / (SPACING * 0.45)), e = 0.002, n = V(0, 0, 0);
@@ -178,17 +187,33 @@ function hem(at, paint) {
     n.crossVectors(at(Math.min(1, u + e), v).sub(at(u - e, v)), p.clone().sub(at(u, v - side * e)).multiplyScalar(side)).normalize();
     const front = n.z >= 0;
     if (!front) n.negate();
-    dot(p, paint(u, v, n, front), SPACING * 1.2);
+    if (!sun) { dot(p, paint(u, v, n, front), SPACING * 1.2); continue; }
+    const face = sunOn(p, at(u, v * 0.8)) * smooth(0.15, 0.5, u);
+    dot(p, mix(paint(u, v, n, front), SUN, Math.pow(face, 1.5) * 0.45), SPACING * 1.2, rand(), rand() < 0.07 * face ? 1 : 0);
+  }
+  if (!sun) return;
+  let top = 0;
+  for (let i = 0; i < 20; i++) top += at(0.985, -1 + i / 10).distanceTo(at(0.985, -1 + (i + 1) / 10));
+  const across = Math.ceil(top / (SPACING * 0.45));
+  for (let i = 0; i < across; i++) {
+    const v = -0.98 + (1.96 * (i + rand())) / across, p = at(0.985, v), face = sunOn(p, at(0.85, v));
+    n.crossVectors(at(0.985, Math.min(1, v + e)).sub(at(0.985, v - e)), p.clone().sub(at(0.985 - e, v))).normalize();
+    const front = n.z >= 0;
+    if (!front) n.negate();
+    dot(p, mix(paint(0.985, v, n, front), SUN, Math.pow(face, 1.5) * 0.45), SPACING * 1.2, rand(), rand() < 0.07 * face ? 1 : 0);
   }
 }
 
 // A few soft hairs along the two edges of a surface (v = ±1), reaching out.
-function fringe(at, count, color, reach) {
+// With sun, they gather on the border that faces the light, and their tips
+// are warm, like threads the sun shines through.
+function fringe(at, count, color, reach, sun = false) {
   for (let i = 0; i < count; i++) {
     const side = rand() < 0.5 ? -1 : 1, u = range(0.3, 1), p = at(u, side);
+    if (sun && rand() > 0.2 + 0.8 * sunOn(p, at(u, side * 0.85))) continue;
     const dir = p.clone().sub(at(u, side * 0.85)).normalize()
       .add(V(rand() - 0.5, rand() - 0.5, rand() - 0.5).multiplyScalar(0.9)).normalize();
-    strand(p, p, color, [1, 0.94, 0.95], dir.multiplyScalar(reach * (0.25 + 0.75 * Math.pow(rand(), 1.5))));
+    strand(p, p, color, sun ? [1, 0.82, 0.84] : [1, 0.94, 0.95], dir.multiplyScalar(reach * (0.25 + 0.75 * Math.pow(rand(), 1.5))));
   }
 }
 
@@ -263,9 +288,9 @@ function rose({ pos, axis, R, spin, open = 1 }) {
     };
     const at = petal(o), world = (u, v) => place(at(u, v)), paint = paintPetal(o);
     cover(world, paint);
-    hem(world, paint);
+    hem(world, paint, T > 0.3);
     if (T > 0.5) {
-      fringe(world, Math.round((PHONE ? 6 : 12) * o.L), [1.0, 0.5, 0.56], 0.045);
+      fringe(world, Math.round((PHONE ? 12 : 24) * o.L), [1.0, 0.5, 0.56], 0.05, true);
       if (rand() < 0.75) dew(world, paint);
       if (rand() < 0.4) dew(world, paint);
     }
@@ -401,19 +426,23 @@ geometry.setAttribute("position", new THREE.Float32BufferAttribute(dots.pos, 3))
 geometry.setAttribute("color", new THREE.Float32BufferAttribute(dots.col, 3));
 geometry.setAttribute("size", new THREE.Float32BufferAttribute(dots.size, 1));
 geometry.setAttribute("phase", new THREE.Float32BufferAttribute(dots.phase, 1));
+geometry.setAttribute("glint", new THREE.Float32BufferAttribute(dots.glint, 1));
 const material = new THREE.ShaderMaterial({
   uniforms,
   vertexShader: BREATHE + `
-    attribute float size; attribute float phase; attribute vec3 color;
+    attribute float size; attribute float phase; attribute vec3 color; attribute float glint;
     uniform float uScale;
     varying vec3 vColor;
     void main() {
-      vColor = color;
+      // A sparkling dot is a little brighter than the petal round it, and now
+      // and then flares toward a pale pink, each at its own pace.
+      float flare = pow(0.5 + 0.5 * sin(uTime * (1.6 + 2.4 * fract(phase * 7.0)) + phase * 100.0), 8.0);
+      vColor = mix(color, min(color * 1.8 + vec3(0.5, 0.3, 0.32), vec3(1.0)), glint * (0.15 + 0.85 * flare));
       vec3 p = breathe(position) + 0.0055 * vec3(sin(uTime * 2.2 + phase * 80.0), cos(uTime * 2.7 + phase * 60.0), sin(uTime * 1.8 + phase * 45.0));
       vec4 mv = modelViewMatrix * vec4(p, 1.0);
       // A dot's size is in the scene's units, so it covers the same part of a
       // petal on any screen.
-      gl_PointSize = max(1.0, size * uScale / -mv.z);
+      gl_PointSize = max(1.0, size * uScale / -mv.z) * (1.0 + 0.5 * glint * flare);
       gl_Position = projectionMatrix * mv;
     }`,
   fragmentShader: `
