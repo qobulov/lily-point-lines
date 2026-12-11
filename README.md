@@ -15,11 +15,13 @@ shown in a frame:
   overlapping dots, with a satin sheen, a few soft white hairs along the
   outer petals' edges and drops of dew, and faint grey lines are strung
   behind. It moves as the lilies do.
-- `sunflower.html` — a bunch of sunflowers: three open ones, one turned away
-  to show its green back, and a bud, each with a broad brown disc of florets
-  set on a spiral (olive in the middle, orange-brown and dusted with pollen
-  round it, dark at the rim) and three rings of long, pointed, golden rays,
-  on hairy stems with broad toothed leaves. It moves as the lilies do.
+- `sunflower.html` — a bunch of sunflowers in plain WebGL: three open heads
+  facing you, one nodding away to show its green back, and a closed bud, each
+  disc a golden-angle spiral of florets (olive in the middle, dark brown, then
+  orange and dusted with pollen at the rim) ringed by two rows of golden rays
+  with darker veins; hairy ribbed stems, six toothed leaves with pale veins,
+  and fine threads strung behind. It breathes and turns with the pointer;
+  space pauses it.
 
 - `rose.html` — a bunch of red roses gathered close: five in full bloom,
   seen a little from the side, one half open and a bud. Each petal stands on a spiral and
